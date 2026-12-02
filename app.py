@@ -3,7 +3,7 @@
 The board takes the shape of the photo: wide for landscape, tall for portrait.
 
 Click a tile next to the empty slot (or use the arrow keys) to slide it.
-Each player gets a randomly chosen FSL photo to rebuild.
+Each player gets a randomly chosen photo from the photo/ folder to rebuild.
 """
 
 import base64
@@ -27,7 +27,9 @@ EMPTY = N - 1  # piece id used for the empty slot (bottom-right when solved)
 SOLVED = list(range(N))
 BOARD_KEY = "puzzle_board"
 PHOTO_DIR = Path(__file__).parent / "photo"
-PHOTOS = ["fsl_dolphin.png", "fsl_logo.png"]
+PHOTOS = sorted(
+    p.name for p in PHOTO_DIR.iterdir() if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
+)
 CSV_PATH = Path(__file__).parent / "leaderboard.csv"
 CSV_FIELDS = ["date_time", "name", "moves", "photo", "ip_address", "city", "region", "country"]
 LEADERBOARD_SIZE = 10
