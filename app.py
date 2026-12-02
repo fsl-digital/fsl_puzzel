@@ -247,10 +247,36 @@ def handle_move() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Leaderboard: every real solve is appended to a CSV file next to the app.
-# The CSV keeps the full record (date/time, IP, location); the website only
+# Leaderboard storage.
+# When Google credentials are in st.secrets (see README), every solve is
+# appended to a Google Sheet, so scores survive restarts and redeploys.
+# Without them (e.g. running locally) scores go to leaderboard.csv instead.
+# The full record (date/time, IP, location) is stored; the website only
 # shows each player's name and best move count.
 # ---------------------------------------------------------------------------
+def _sheets_configured() -> bool:
+    try:
+        return "gcp_service_account" in st.secrets and "leaderboard" in st.secrets
+    except Exception:  # no secrets file at all
+        return False
+
+
+USE_SHEETS = _sheets_configured()
+
+
+@st.cache_resource(show_spinner=False)
+def _worksheet():
+    """The leaderboard tab of the Google Sheet, with a header row added if it is empty."""
+    import gspread
+
+    client = gspread.service_account_from_dict(dict(st.secrets["gcp_service_account"]))
+    sheet = client.open_by_url(st.secrets["leaderboard"]["sheet_url"])
+    ws = sheet.sheet1
+    if not ws.row_values(1):
+        ws.append_row(CSV_FIELDS, value_input_option="RAW")
+    return ws
+
+
 @st.cache_resource
 def _csv_lock() -> threading.Lock:
     """One lock shared by all sessions so two solves never write at once."""
@@ -298,7 +324,7 @@ def save_score(name: str, moves: int, photo: str) -> None:
     loc = ip_location(ip)
     row = {
         "date_time": datetime.now().astimezone().isoformat(timespec="seconds"),
-        "name": _csv_safe(name),
+        "name": name,
         "moves": moves,
         "photo": photo,
         "ip_address": ip,
@@ -306,29 +332,68 @@ def save_score(name: str, moves: int, photo: str) -> None:
         "region": loc["region"],
         "country": loc["country"],
     }
-    with _csv_lock():
-        new_file = not CSV_PATH.exists()
-        # utf-8-sig on a new file so Excel shows non-English names correctly
-        with CSV_PATH.open("a", newline="", encoding="utf-8-sig" if new_file else "utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=CSV_FIELDS)
-            if new_file:
-                writer.writeheader()
-            writer.writerow(row)
+    if USE_SHEETS:
+        try:
+            # RAW: a name like "=SUM(A1)" is stored as plain text, never as a formula
+            _worksheet().append_row(
+                [row[k] for k in CSV_FIELDS], value_input_option="RAW", insert_data_option="INSERT_ROWS"
+            )
+        except Exception:
+            st.toast("Sorry, your score couldn't be saved to the leaderboard.", icon="⚠️")
+            return
+    else:
+        row["name"] = _csv_safe(name)
+        with _csv_lock():
+            new_file = not CSV_PATH.exists()
+            # utf-8-sig on a new file so Excel shows non-English names correctly
+            with CSV_PATH.open("a", newline="", encoding="utf-8-sig" if new_file else "utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=CSV_FIELDS)
+                if new_file:
+                    writer.writeheader()
+                writer.writerow(row)
+    _load_scores.clear()
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def _load_scores() -> list[tuple[str, int]]:
+    """(name, moves) for every saved solve, oldest first.
+
+    Cached briefly so many visitors don't exceed the Google Sheets read limit;
+    the cache is cleared whenever a new score is saved.
+    """
+    if USE_SHEETS:
+        values = _worksheet().get_all_values()
+        if not values:
+            return []
+        header, data = values[0], values[1:]
+        i_name, i_moves = header.index("name"), header.index("moves")
+        rows = [(r[i_name], r[i_moves]) for r in data if len(r) > max(i_name, i_moves)]
+    else:
+        if not CSV_PATH.exists():
+            return []
+        with _csv_lock(), CSV_PATH.open(newline="", encoding="utf-8-sig") as f:
+            rows = [(_from_csv(r["name"]), r["moves"]) for r in csv.DictReader(f)]
+    scores = []
+    for name, moves in rows:
+        try:
+            scores.append((str(name), int(moves)))
+        except ValueError:
+            continue  # skip a hand-edited or broken row
+    return scores
 
 
 def _best_scores() -> list[dict]:
     """Best (fewest moves) score per player, ranked; ties go to whoever got it first."""
-    if not CSV_PATH.exists():
+    try:
+        scores = _load_scores()
+    except Exception:
+        st.warning("The leaderboard can't be loaded right now.", icon="⚠️")
         return []
-    with _csv_lock(), CSV_PATH.open(newline="", encoding="utf-8-sig") as f:
-        rows = list(csv.DictReader(f))
-    # Rows are appended in time order, and sorted() keeps that order for equal moves,
+    # Scores are stored in time order, and sorted() keeps that order for equal moves,
     # so the earliest score wins a tie.
-    rows.sort(key=lambda r: int(r["moves"]))
     best: dict[str, dict] = {}
-    for r in rows:
-        name = _from_csv(r["name"])
-        best.setdefault(name.lower(), {"name": name, "moves": int(r["moves"])})
+    for name, moves in sorted(scores, key=lambda s: s[1]):
+        best.setdefault(name.lower(), {"name": name, "moves": moves})
     return list(best.values())
 
 
