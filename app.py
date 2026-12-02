@@ -232,15 +232,6 @@ def shuffle_board() -> None:
     st.session_state.photo = random.choice(PHOTOS)
     st.session_state.moves = 0
     st.session_state.celebrated = False
-    st.session_state.auto_solved = False
-
-
-def auto_solve() -> None:
-    """Testing helper: put every tile in its correct place (not saved to the leaderboard)."""
-    if st.session_state.board != SOLVED:
-        st.session_state.board = SOLVED.copy()
-        st.session_state.celebrated = False
-        st.session_state.auto_solved = True
 
 
 def handle_move() -> None:
@@ -486,16 +477,6 @@ with st.sidebar:
     st.markdown(f":material/person: Playing as **{player}**")
     st.button("Change player", icon=":material/logout:", on_click=change_player, width="stretch", key="change_player")
     st.button("New puzzle", icon=":material/shuffle:", on_click=shuffle_board, width="stretch", key="shuffle")
-    st.divider()
-    st.caption("For testing")
-    st.button(
-        "Make the puzzel",
-        icon=":material/auto_fix_high:",
-        on_click=auto_solve,
-        width="stretch",
-        key="auto_solve",
-        help="Instantly puts every tile in place to test the celebration.",
-    )
 
 # ---------------------------------------------------------------------------
 # Main
@@ -542,8 +523,6 @@ def celebration(name: str, moves: int, gif: str, note: str, rank: int | None) ->
     st.markdown(f"You rebuilt the picture in **{moves} moves**.")
     if rank is not None:
         st.markdown(f"🏆 You are **#{rank}** on the leaderboard!")
-    else:
-        st.caption("Test solve: not added to the leaderboard.")
     st.markdown("🎅 **Santa is on his way to your place with a special gift for you!** 🎁")
     st.info(note, icon="💌")
     if st.button("Play again", icon=":material/replay:", type="primary", width="stretch", key="play_again"):
@@ -555,10 +534,8 @@ if solved:
     st.success(f"Well done, {player}! You solved it in {st.session_state.moves} moves.", title="Puzzle solved!")
     if not st.session_state.celebrated:
         st.session_state.celebrated = True
-        rank = None
-        if not st.session_state.get("auto_solved"):
-            save_score(player, st.session_state.moves, st.session_state.photo)
-            rank = player_rank(player)
+        save_score(player, st.session_state.moves, st.session_state.photo)
+        rank = player_rank(player)
         st.balloons()
         st.snow()
         celebration(player, st.session_state.moves, random.choice(GIFS), random.choice(SWEET_NOTES), rank)
